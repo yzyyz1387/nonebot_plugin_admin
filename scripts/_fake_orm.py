@@ -42,8 +42,10 @@ def install_fake_orm_modules() -> None:
         "DatetimeField",
         "DateField",
         "SmallIntField",
+        "ForeignKeyField",
     ]:
         setattr(fields_module, field_name, _fake_field)
+    fields_module.CASCADE = "CASCADE"
 
     class FakeQuerySet:
         def __init__(
@@ -86,8 +88,12 @@ def install_fake_orm_modules() -> None:
                 return actual == value
             if operator == "gt":
                 return actual is not None and actual > value
+            if operator == "gte":
+                return actual is not None and actual >= value
             if operator == "lt":
                 return actual is not None and actual < value
+            if operator == "lte":
+                return actual is not None and actual <= value
             if operator == "icontains":
                 return str(value).lower() in str(actual or "").lower()
             return False

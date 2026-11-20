@@ -101,6 +101,76 @@ if ORM_MODELS_AVAILABLE:
                 ("group_id", "created_at"),
             )
 
+
+    class CompleteMessageRecord(Model):
+        id = fields.IntField(pk=True)
+        group_id = fields.CharField(max_length=32)
+        user_id = fields.CharField(max_length=32)
+        message_id = fields.CharField(max_length=64, null=True)
+        message_key = fields.CharField(max_length=96, null=True, unique=True)
+        sender_name = fields.CharField(max_length=255, default="")
+        text_content = fields.TextField(default="")
+        text_length = fields.IntField(default=0)
+        segment_count = fields.IntField(default=0)
+        image_count = fields.IntField(default=0)
+        face_count = fields.IntField(default=0)
+        record_count = fields.IntField(default=0)
+        video_count = fields.IntField(default=0)
+        file_count = fields.IntField(default=0)
+        at_count = fields.IntField(default=0)
+        source_type = fields.CharField(max_length=32, default="event")
+        message_date = fields.DateField()
+        message_hour = fields.SmallIntField(default=0)
+        sent_at = fields.DatetimeField()
+        recalled_at = fields.DatetimeField(null=True)
+        recall_operator_id = fields.CharField(max_length=32, null=True)
+        created_at = fields.DatetimeField(auto_now_add=True)
+        updated_at = fields.DatetimeField(auto_now=True)
+
+        class Meta:
+            table = "admin_complete_message_record"
+            indexes = (
+                ("group_id", "user_id", "sent_at"),
+                ("group_id", "message_date"),
+                ("group_id", "sent_at"),
+            )
+
+
+    class CompleteMessageSegment(Model):
+        id = fields.IntField(pk=True)
+        message_record = fields.ForeignKeyField(
+            "default.CompleteMessageRecord",
+            related_name="segments",
+            on_delete=fields.CASCADE,
+        )
+        position = fields.SmallIntField()
+        segment_type = fields.CharField(max_length=32)
+        text_content = fields.TextField(default="")
+        summary = fields.CharField(max_length=255, default="")
+
+        class Meta:
+            table = "admin_complete_message_segment"
+            unique_together = (("message_record", "position"),)
+            indexes = (("message_record", "position"), ("segment_type",))
+
+
+    class CompleteMessageSegmentAttribute(Model):
+        id = fields.IntField(pk=True)
+        segment = fields.ForeignKeyField(
+            "default.CompleteMessageSegment",
+            related_name="attributes",
+            on_delete=fields.CASCADE,
+        )
+        attribute_path = fields.CharField(max_length=255)
+        value_text = fields.TextField(default="")
+        value_type = fields.CharField(max_length=16, default="text")
+
+        class Meta:
+            table = "admin_complete_message_segment_attribute"
+            unique_together = (("segment", "attribute_path"),)
+            indexes = (("segment", "attribute_path"), ("attribute_path",))
+
+
     class RecallMessageArchive(Model):
         id = fields.IntField(pk=True)
         group_id = fields.CharField(max_length=32)
@@ -283,6 +353,9 @@ else:
     StatisticsDailyMessageStat = None
     StatisticsHistoryMessageStat = None
     StatisticsMessageRecord = None
+    CompleteMessageRecord = None
+    CompleteMessageSegment = None
+    CompleteMessageSegmentAttribute = None
     RecallMessageArchive = None
     DashboardOplogRecord = None
     MigrationManifest = None

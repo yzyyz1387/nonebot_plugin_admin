@@ -1,8 +1,43 @@
+import html
 import re
 from typing import Union
 
 from nonebot.adapters import Bot
 from nonebot.adapters.onebot.v11 import GroupMessageEvent
+
+_CQ_MESSAGE_START_PATTERN = re.compile(r"\[CQ:", re.IGNORECASE)
+_XML_MARKER_PATTERN = re.compile(r"<\?xml|<(?:msg|xml)\b", re.IGNORECASE)
+_XML_TAG_PATTERN = re.compile(r"<[^>]*>", re.DOTALL)
+
+
+def _strip_cq_segments(text: str) -> str:
+    """按方括号层级跳过 CQ 段，兼容 summary=[动画表情] 这类嵌套方括号。"""
+    parts: list[str] = []
+    cursor = 0
+    while match := _CQ_MESSAGE_START_PATTERN.search(text, cursor):
+        parts.append(text[cursor : match.start()])
+        depth = 0
+        for index in range(match.start(), len(text)):
+            if text[index] == "[":
+                depth += 1
+            elif text[index] == "]":
+                depth -= 1
+                if depth == 0:
+                    cursor = index + 1
+                    break
+        else:
+            return "".join(parts)
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def strip_protocol_markup(message: str) -> str:
+    """移除 OneBot CQ 码及 XML 消息协议内容，只保留人可读文本。"""
+    text = html.unescape(str(message or ""))
+    text = _strip_cq_segments(text)
+    if _XML_MARKER_PATTERN.search(text):
+        text = _XML_TAG_PATTERN.sub(" ", text)
+    return re.sub(r"\s+", " ", text).strip()
 
 async def msg_text(event: GroupMessageEvent) -> str:
     """

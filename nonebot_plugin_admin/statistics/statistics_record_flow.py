@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+from typing import Any
 
 from nonebot import logger
 
@@ -69,6 +70,8 @@ async def record_group_message(
     message_id: int | str | None = None,
     created_at: datetime.datetime | datetime.date | int | float | str | None = None,
     raw_message: str = "",
+    message_segments: Any = None,
+    sender_name: str = "",
 ) -> None:
     """
     记录群消息
@@ -79,6 +82,8 @@ async def record_group_message(
     :param message_id: 标识值
     :param created_at: 创建时间
     :param raw_message: 原始消息文本
+    :param message_segments: 消息段列表
+    :param sender_name: 发送时昵称或群名片
     :return: None
     """
     record_enabled = await is_group_record_enabled(group_id)
@@ -91,6 +96,8 @@ async def record_group_message(
         created_at=created_at,
         record_text=record_enabled,
         raw_message=raw_message,
+        message_segments=message_segments,
+        sender_name=sender_name,
     )
     if not orm_saved:
         logger.warning("statistics ORM message write skipped or failed")

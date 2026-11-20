@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import datetime
 import re
-from typing import Iterable
+from typing import Any, Iterable
 
 from nonebot import logger
 
 from ..core.config import plugin_config
+from ..core.message import strip_protocol_markup
 from ..dashboard.dashboard_oplog_service import record_oplog
 from . import models
+from .message_snapshot import build_message_snapshot, store_message_snapshot
 from .orm_bootstrap import ensure_statistics_orm_support
 
 _FAILED_ACTIONS: set[str] = set()
@@ -444,6 +446,9 @@ async def sync_group_message(
     created_at: datetime.datetime | datetime.date | int | float | str | None = None,
     record_text: bool,
     raw_message: str = "",
+    message_segments: Any = None,
+    sender_name: str = "",
+    source_type: str = "event",
 ) -> bool:
     """
     同步群消息
@@ -455,6 +460,9 @@ async def sync_group_message(
     :param created_at: 创建时间
     :param record_text: 文本内容
     :param raw_message: 原始消息文本
+    :param message_segments: 消息段列表
+    :param sender_name: 发送时昵称或群名片
+    :param source_type: 消息来源
     :return: bool
     """
     if not _is_orm_sync_enabled():
@@ -464,8 +472,8 @@ async def sync_group_message(
     normalized_user_id = _normalize_user_id(user_id)
     stat_date = _coerce_date(day, created_at)
     created_time = _coerce_datetime(created_at, stat_date)
-    plain_text = str(message or "")
-    display_text = plain_text.strip() or str(raw_message or "").strip() or ""
+    plain_text = strip_protocol_markup(str(message or ""))
+    display_text = plain_text or strip_protocol_markup(str(raw_message or ""))
     corpus_plain_text = _sanitize_message_for_corpus(plain_text)
     word_parts: list[str] = []
     if corpus_plain_text:
@@ -515,6 +523,20 @@ async def sync_group_message(
                 group_id=normalized_group_id,
                 user_id=normalized_user_id,
                 detail=display_text[:200],
+            )
+
+        if record_text and plugin_config.statistics_orm_capture_message_content:
+            await store_message_snapshot(
+                build_message_snapshot(
+                    normalized_group_id,
+                    normalized_user_id,
+                    message_id=message_id,
+                    message_segments=message_segments,
+                    fallback_text=plain_text,
+                    sender_name=sender_name,
+                    source_type=source_type,
+                    sent_at=created_time,
+                )
             )
         return True
     except Exception as err:

@@ -60,19 +60,47 @@ def install_fake_orm_modules():
         "DatetimeField",
         "DateField",
         "SmallIntField",
+        "ForeignKeyField",
     ]:
         setattr(fields_module, field_name, _fake_field)
+    fields_module.CASCADE = "CASCADE"
 
     class FakeQuerySet:
         def __init__(self, model_cls, lookup):
             self.model_cls = model_cls
             self.lookup = lookup
+            self.order_fields = []
 
         def _matches(self, record) -> bool:
-            return all(getattr(record, key, None) == value for key, value in self.lookup.items())
+            for key, value in self.lookup.items():
+                field_name, _, operator = key.partition("__")
+                actual = getattr(record, field_name, None)
+                if not operator and actual == value:
+                    continue
+                if operator == "gte" and actual is not None and actual >= value:
+                    continue
+                if operator == "lt" and actual is not None and actual < value:
+                    continue
+                return False
+            return True
 
         def _results(self):
-            return [record for record in self.model_cls._records if self._matches(record)]
+            records = [record for record in self.model_cls._records if self._matches(record)]
+            for field_name in reversed(self.order_fields):
+                reverse = field_name.startswith("-")
+                key = field_name[1:] if reverse else field_name
+                records.sort(key=lambda record: getattr(record, key, None), reverse=reverse)
+            return records
+
+        async def _resolve(self):
+            return list(self._results())
+
+        def __await__(self):
+            return self._resolve().__await__()
+
+        def order_by(self, *field_names):
+            self.order_fields = list(field_names)
+            return self
 
         async def delete(self):
             matched = self._results()

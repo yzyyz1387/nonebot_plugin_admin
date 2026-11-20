@@ -4,6 +4,7 @@ from nonebot import logger, on_message, on_notice
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, GroupRecallNoticeEvent
 
 from ..core.config import global_config
+from ..statistics.message_snapshot import mark_message_recalled
 from .anti_recall_flow import build_recall_message, should_forward_recall
 from .recall_archive_store import archive_group_message_snapshot, load_recalled_message_snapshot
 
@@ -34,6 +35,12 @@ async def _(event: GroupMessageEvent):
 
 @group_recall.handle()
 async def _(bot, event: GroupRecallNoticeEvent):
+    await mark_message_recalled(
+        event.group_id,
+        event.message_id,
+        event.operator_id,
+        getattr(event, "time", None),
+    )
     operator_info = await bot.get_group_member_info(group_id=event.group_id, user_id=event.operator_id, no_cache=True)
     if not should_forward_recall(event.user_id, event.operator_id, operator_info["role"], su):
         return

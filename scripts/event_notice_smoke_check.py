@@ -19,6 +19,7 @@ from nonebot.adapters.onebot.v11 import (
     GroupUploadNoticeEvent,
     HonorNotifyEvent,
     LuckyKingNotifyEvent,
+    MessageSegment,
     PokeNotifyEvent,
 )
 
@@ -39,6 +40,7 @@ warnings.filterwarnings(
 
 def bootstrap_package():
     nonebot.init(superusers={"10000"}, host="127.0.0.1", port=8080, statistics_orm_enabled=True)
+    nonebot.require = lambda name: None
     install_fake_orm_modules()
     if not hasattr(nonebot, "get_plugin_config"):
         def _compat_get_plugin_config(config_cls):
@@ -321,6 +323,9 @@ async def run_checks():
     recall_archive_store = modules["recall_archive_store"]
     orm_models = modules["models"]
     particular_notice = modules["particular_e_notice"]
+    core_message = importlib.import_module(f"{PKG_NAME}.core.message")
+    assert core_message.strip_protocol_markup("收到[CQ:image,summary=[动画表情],file=test.jpg]") == "收到"
+    assert core_message.strip_protocol_markup("[CQ:xml,data=&lt;msg appid='1'/&gt;]") == ""
 
     event_notice_flow.asyncio.sleep = immediate_sleep
 
@@ -374,8 +379,11 @@ async def run_checks():
     assert "bad" in str(recall_fallback)
 
     message_event = build_group_message_event(30001, "测试撤回")
+    await modules["config_orm_store"].orm_save_switcher_group("12345", {"group_recall": True})
     assert await recall_archive_store.archive_group_message_snapshot(message_event) is True
-    assert len(orm_models.RecallMessageArchive._records) == 1
+    assert len(orm_models.CompleteMessageRecord._records) == 1
+    assert len(orm_models.CompleteMessageSegment._records) == 1
+    assert len(orm_models.RecallMessageArchive._records) == 0
 
     archived_payload = await recall_archive_store.load_recalled_message_snapshot(12345, 30001)
     assert archived_payload is not None
@@ -413,6 +421,57 @@ async def run_checks():
     resolved_from_api = await group_recall.resolve_recalled_message(resolve_bot, 12345, 39999)
     assert resolved_from_api == resolve_bot.get_msg_response
     assert resolve_bot.get_msg_calls == [39999]
+
+    statistics_record_flow = importlib.import_module(f"{PKG_NAME}.statistics.statistics_record_flow")
+    statistics_store = importlib.import_module(f"{PKG_NAME}.statistics.statistics_store")
+    for index, (recall_enabled, record_enabled) in enumerate(
+        [(True, False), (False, True), (True, True), (False, False)]
+    ):
+        gid = str(724544007 + index)
+        message_id = 31000 + index
+        await modules["config_orm_store"].orm_save_switcher_group(gid, {"group_recall": recall_enabled})
+        if record_enabled:
+            await statistics_store.enable_group_record(gid)
+        else:
+            await statistics_store.disable_group_record(gid)
+        message_event = build_group_message_event(message_id, "开关独立测试", group_id=int(gid))
+        message_event.message.append(MessageSegment.image("https://example.com/test.jpg"))
+        await statistics_record_flow.record_group_message(
+            gid, "20001", "开关独立测试", message_id=message_id,
+            message_segments=message_event.message,
+        )
+        archived = await recall_archive_store.archive_group_message_snapshot(message_event)
+        assert archived is recall_enabled
+        records = await orm_models.StatisticsMessageRecord.filter(group_id=gid).all()
+        assert bool(records) is record_enabled
+        payload = await recall_archive_store.load_recalled_message_snapshot(gid, message_id)
+        if recall_enabled or record_enabled:
+            assert payload is not None and payload["raw_message"] == "开关独立测试"
+            assert payload["message"][1]["data"]["file"] == "https://example.com/test.jpg"
+            snapshots = await orm_models.CompleteMessageRecord.filter(group_id=gid).all()
+            assert len(snapshots) == 1
+            snapshot_store = sys.modules[f"{PKG_NAME}.statistics.message_snapshot"]
+            assert await snapshot_store.mark_message_recalled(gid, message_id, "20001", 1710000200) is True
+            assert snapshots[0].recall_operator_id == "20001"
+            assert snapshots[0].recalled_at.timestamp() == 1710000200
+            resolve_bot = FakeNoticeBot()
+            resolve_bot.get_msg_response = {"message": [], "raw_message": ""}
+            restored = await group_recall.resolve_recalled_message(resolve_bot, int(gid), message_id)
+            assert restored["raw_message"] == "开关独立测试"
+            assert resolve_bot.get_msg_calls == []
+        else:
+            assert payload is None
+        assert await statistics_store.is_group_record_enabled(gid) is record_enabled
+        assert await statistics_store.load_history_message_stats(gid) == {"20001": 1}
+
+    modules["config"].plugin_config.statistics_orm_capture_message_content = False
+    try:
+        assert await recall_archive_store.archive_group_message_snapshot(
+            build_group_message_event(32000, "不保存原文", group_id=724544007)
+        ) is False
+        assert await recall_archive_store.load_recalled_message_snapshot(724544007, 32000) is None
+    finally:
+        modules["config"].plugin_config.statistics_orm_capture_message_content = True
 
     bot = FakeNoticeBot()
     kick_event_store = sys.modules[f"{PKG_NAME}.core.kick_event_store"]
